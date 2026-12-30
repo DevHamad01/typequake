@@ -152,8 +152,8 @@ body { display: grid; place-items: center; font-family: var(--display); -webkit-
 
 .title-screen .title-top { position: absolute; left: 0; right: 0; top: calc(4 * var(--u)); text-align: center; }
 .title-screen .brand { display: block; font-size: calc(1.5 * var(--u)); letter-spacing: 0.5em; padding-left: 0.5em; }
-.title-screen .tag { display: block; margin-top: calc(0.8 * var(--u)); font-family: var(--mono); font-weight: 700; font-size: calc(0.9 * var(--u)); letter-spacing: 0.3em; opacity: 0.6; }
-.title-cta { position: absolute; left: 0; right: 0; top: 31%; text-align: center; font-size: calc(1.3 * var(--u)); letter-spacing: 0.25em; }
+.title-screen .tag { display: block; margin-top: 0; font-family: var(--mono); font-weight: 700; font-size: calc(0.9 * var(--u)); letter-spacing: 0.3em; opacity: 0.6; }
+.title-cta { display: block; margin-top: calc(1.4 * var(--u)); font-size: calc(1.3 * var(--u)); letter-spacing: 0.25em; padding-left: 0.25em; }
 .blink { animation: blink 1.1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 
