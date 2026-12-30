@@ -26,6 +26,7 @@ const SIZE = 2.05;
 const DEPTH = 1.0;
 const MAX_W = 10.2;
 const GAP = 0.12;
+const TILT = 0.34; // radians (~20deg)
 
 /** Giant extruded 3D word standing on the floor. */
 export class Word3D {
@@ -39,6 +40,8 @@ export class Word3D {
 
   constructor(scene: THREE.Scene, private font: Font) {
     scene.add(this.root);
+    // lean the word back so its face points at the camera (camera looks down ~27deg)
+    this.root.rotation.x = -TILT;
   }
 
   private glyph(ch: string) {
