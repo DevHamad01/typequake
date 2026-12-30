@@ -258,8 +258,7 @@ export class HUD {
   showTitle(touch: boolean) {
     this.screen.className = 'screen title-screen';
     this.screen.innerHTML = `
-      <div class="title-top"><span class="brand">${GAME_NAME}</span><span class="tag">${TAGLINE}</span></div>
-      <div class="title-cta"><span class="blink">${touch ? 'TAP TO START' : 'PRESS ANY KEY TO START'}</span></div>`;
+      <div class="title-top"><span class="tag">${TAGLINE}</span><span class="title-cta"><span class="blink">${touch ? 'TAP TO START' : 'PRESS ANY KEY TO START'}</span></span></div>`;
   }
 
   showSelect(progress: Progress, selected: number, onPick: (i: number, tab: boolean) => void) {
