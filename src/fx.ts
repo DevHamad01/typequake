@@ -89,6 +89,8 @@ function capTexture(ch: string): THREE.CanvasTexture {
 export class FX {
   /** 1 = full white smoke; lowered in the dark room so it does not over-bloom */
   smokeTint = 1;
+  /** particle amount multiplier (settings: effects light) */
+  intensity = 1;
   private chunks: Chunk[] = [];
   private puffs: Puff[] = [];
   private rings: Ring[] = [];
@@ -134,6 +136,7 @@ export class FX {
 
   /** Short bright streaks radiating from an impact point. */
   sparks(at: THREE.Vector3, count: number, power = 14) {
+    count *= this.intensity;
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(this.sparkGeo, this.sparkMats[Math.random() < 0.6 ? 0 : 1]);
       const dir = new THREE.Vector3((Math.random() - 0.5) * 2, Math.random() * 1.4 - 0.2, Math.random() * 1.2 - 0.1).normalize();
@@ -154,6 +157,7 @@ export class FX {
 
   /** Spawn shards around a point. matIdx: 0 dark,1 grey,2 accent,3 white */
   shards(at: THREE.Vector3, count: number, power: number, mix: number[] = [0, 1, 2], spread = 1) {
+    count *= this.intensity;
     for (let i = 0; i < count; i++) {
       const size = (0.07 + Math.random() * 0.17) * spread;
       const mat = this.chunkMats[mix[(Math.random() * mix.length) | 0]];
@@ -173,7 +177,7 @@ export class FX {
   /** Break a whole letter mesh into chunks sampled from its geometry. */
   shatterLetter(mesh: THREE.Mesh, world: THREE.Matrix4, hit: boolean, center: THREE.Vector3, power: number) {
     const pos = mesh.geometry.getAttribute('position');
-    const n = 9 + ((Math.random() * 5) | 0);
+    const n = Math.ceil((9 + ((Math.random() * 5) | 0)) * this.intensity);
     const tmp = new THREE.Vector3();
     for (let i = 0; i < n; i++) {
       tmp.fromBufferAttribute(pos, (Math.random() * pos.count) | 0).applyMatrix4(world);
@@ -239,6 +243,7 @@ export class FX {
   }
 
   confettiBurst(at: THREE.Vector3, count: number, power = 9) {
+    count *= this.intensity;
     for (let i = 0; i < count; i++) {
       const mat = this.confMats[(Math.random() * this.confMats.length) | 0];
       const mesh = new THREE.Mesh(this.confGeo, mat);

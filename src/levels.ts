@@ -2,7 +2,16 @@
 
 export type LevelKind = 'normal' | 'sentence' | 'boss';
 
+export type Mode = 'level' | 'challenge' | 'endless' | 'daily' | 'drill' | 'custom';
+
 export interface LevelDef {
+  mode: Mode;
+  key: string; // storage key within the mode
+  code: string; // short label in the HUD corner
+  seconds?: number; // whole-run time limit (challenges)
+  maxErrors?: number; // run fails above this many mistakes
+  endless?: boolean;
+  digits?: boolean; // needs the number row
   id: number; // 1-based
   name: string;
   chapter: number; // 0-based
@@ -72,7 +81,7 @@ HYPOCENTER SHOCKWAVE TRAMPOLINE UNDERWORLD THUNDERSTORM CONSTELLATION ARCHITECTU
 MICROSCOPE PHOTOGRAPHER REFRIGERATOR TEMPERATURE CHAMPIONSHIP INTERNATIONAL COMMUNICATION EPICENTER WEDNESDAY
 `;
 
-const BANK = [...new Set(BANK_TEXT.split(/\s+/).filter((w) => /^[A-Z]+$/.test(w)))];
+export const BANK = [...new Set(BANK_TEXT.split(/\s+/).filter((w) => /^[A-Z]+$/.test(w)))];
 
 function poolFor(min: number, max: number): string[] {
   let p = BANK.filter((w) => w.length >= min && w.length <= max);
@@ -113,6 +122,9 @@ function build(): LevelDef[] {
     if (kind === 'boss') pressure = (chapter === 0 ? 1.4 : pressure) * 0.88;
 
     out.push({
+      mode: 'level',
+      key: 'L' + n,
+      code: String(n).padStart(2, '0'),
       id: n,
       name: NAMES[n - 1],
       chapter,

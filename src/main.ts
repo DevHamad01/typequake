@@ -11,6 +11,7 @@ import { FX } from './fx';
 import { HUD } from './hud';
 import { Sfx } from './audio';
 import { Game } from './game';
+import { Store } from './store';
 
 async function boot() {
   await Promise.all([
@@ -29,7 +30,7 @@ async function boot() {
   const fx = new FX(stage.scene);
   const hud = new HUD(document.getElementById('hud')!);
   const sfx = new Sfx();
-  const game = new Game(stage, kb, word, fx, hud, sfx, canvas, touch);
+  const game = new Game(stage, kb, word, fx, hud, sfx, canvas, touch, new Store());
 
   const resize = () => {
     const r = stageEl.getBoundingClientRect();
@@ -40,17 +41,25 @@ async function boot() {
 
   // ---- physical keyboard ----
   const MAP: Record<string, string> = {
-    Enter: 'ENTER', Backspace: 'BACK', Escape: 'ESC', ' ': 'SPACE', Shift: 'SHIFT',
+    Enter: 'ENTER', Backspace: 'BACK', Escape: 'ESC', Tab: 'TAB', ' ': 'SPACE', Shift: 'SHIFT',
     PageUp: 'PGUP', PageDown: 'PGDN', ArrowLeft: 'LEFT', ArrowRight: 'RIGHT', ArrowUp: 'UP', ArrowDown: 'DOWN', ',': ',', '.': '.',
   };
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // typing in the name or text box: leave the keys alone
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      if (e.key === 'Escape' || e.key === 'Tab' || (e.key === 'Enter' && e.target instanceof HTMLInputElement)) {
+        e.preventDefault();
+        e.target.blur();
+      }
+      return;
+    }
     let id: string | undefined;
-    if (/^[a-zA-Z]$/.test(e.key)) id = e.key.toUpperCase();
+    if (/^[a-zA-Z0-9]$/.test(e.key)) id = e.key.toUpperCase();
     else id = MAP[e.key];
     if (!id) return;
     e.preventDefault();
-    if (e.repeat && id.length === 1) return;
+    if (e.repeat && (id.length === 1 || id === 'ENTER' || id === 'SPACE' || id === 'ESC' || id === 'BACK')) return;
     if (game.state !== 'play') {
       // keyboard keys still animate outside gameplay
       if (id.length === 1 || id === 'SPACE' || id === 'BACK' || id === 'SHIFT') kb.press(id);
@@ -65,10 +74,8 @@ async function boot() {
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, stage.camera);
     const id = kb.pick(ray);
-    if (id && id !== 'SHIFT') {
-      if (game.state !== 'play' || id === 'SPACE' || id === 'BACK') kb.press(id);
-      game.input(id === 'BACK' ? 'BACK' : id);
-    } else if (game.state === 'title') game.input('SPACE');
+    if (id) game.tapKey(id);
+    else if (game.state === 'title') game.input('SPACE');
   });
 
   window.addEventListener('blur', () => game.autoPause());

@@ -1,30 +1,20 @@
-import { CHAPTERS, GAME_NAME, LEVELS, TAGLINE, type LevelDef } from './config';
+import { CHAPTERS, LEVELS, TAGLINE, type LevelDef } from './config';
 
 export interface Progress {
   unlocked: number;
   best: Record<number, { stars: number; wpm: number; acc: number; score: number }>;
 }
 
-export interface ResultData {
-  level: LevelDef;
-  wpm: number;
-  acc: number;
-  stars: number;
-  score: number;
+/** Everything the end-of-run screen shows. `lines` may hold trusted HTML. */
+export interface ResultView {
+  code: string;
+  name: string;
+  title: string;
+  big: { value: string; unit?: string; label: string }[]; // two columns
+  stars: number | null;
   tip: string;
-  weak: string[];
-  best: boolean;
-  hasNext: boolean;
-  maxCombo: number;
-  bestScore: number;
-}
-
-export interface FailData {
-  level: LevelDef;
-  reached: number;
-  total: number;
-  score: number;
-  acc: number;
+  lines: string[];
+  keys: { key: string; label: string; act: string }[];
 }
 
 const KIND_TAG: Record<string, string> = { boss: 'BOSS', sentence: 'SENTENCE', normal: '' };
@@ -60,11 +50,21 @@ export class HUD {
   private timer!: HTMLElement;
   private timerBar!: HTMLElement;
   private fsBtn: HTMLButtonElement;
+  private pauseBtn: HTMLButtonElement;
+  private clockEl!: HTMLElement;
+  private ghostEl!: HTMLElement;
+  private liveMain!: HTMLElement;
+  private liveGhost!: HTMLElement;
+  private toasts: HTMLElement;
+  private onAct: ((act: string) => void) | null = null;
   private shownScore = 0;
   private targetScore = 0;
   private lastSide = 1;
 
   onSound: () => boolean = () => false;
+  onPause: () => void = () => undefined;
+  onBack: () => void = () => undefined;
+  onInput: (name: string, value: string) => void = () => undefined;
 
   constructor(root: HTMLElement) {
     this.el = root;
@@ -73,9 +73,10 @@ export class HUD {
       <div class="hud-game">
         <div class="tl">
           <div class="lvl-row"><span class="lvl-num">01</span><span class="lvl-meta"><span class="lvl-name">IMPACT</span><span class="tier"></span></span></div>
-          <div class="lvl-prog"><span>LEVEL</span><span class="segs"></span></div>
+          <div class="lvl-prog"><span class="prog-lbl">LEVEL</span><span class="segs-wrap"><span class="segs"></span><i class="ghost"></i></span></div>
+          <div class="live"><span class="live-main"></span><span class="live-ghost"></span></div>
         </div>
-        <div class="tc"><div class="q2"></div><div class="q1"></div><div class="timer"><i></i></div></div>
+        <div class="tc"><div class="q2"></div><div class="q1"></div><div class="clock"></div><div class="timer"><i></i></div></div>
         <div class="tr"><div class="score-row"><span class="combo">x0</span><span class="score">00000</span></div></div>
       </div>`);
     root.appendChild(this.game);
@@ -89,6 +90,13 @@ export class HUD {
     this.score = this.game.querySelector('.score')!;
     this.timer = this.game.querySelector('.timer')!;
     this.timerBar = this.timer.querySelector('i')!;
+    this.clockEl = this.game.querySelector('.clock')!;
+    this.ghostEl = this.game.querySelector('.ghost')!;
+    this.liveMain = this.game.querySelector('.live-main')!;
+    this.liveGhost = this.game.querySelector('.live-ghost')!;
+    this.pauseBtn = h(`<button class="pause-btn" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>`) as HTMLButtonElement;
+    root.appendChild(this.pauseBtn);
+    this.pauseBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.onPause(); });
 
     this.sound = h(`<button class="sound" aria-label="Toggle sound"></button>`) as HTMLButtonElement;
     root.appendChild(this.sound);
@@ -114,6 +122,89 @@ export class HUD {
     root.appendChild(this.flashEl);
     this.screen = h(`<div class="screen"></div>`);
     root.appendChild(this.screen);
+    this.toasts = h(`<div class="toasts" role="status"></div>`);
+    root.appendChild(this.toasts);
+
+    this.screen.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+      if (!b || !this.onAct) return;
+      this.mark(b);
+      this.onAct(b.dataset.act!);
+    });
+    this.screen.addEventListener('input', (e) => {
+      const t = e.target as HTMLInputElement;
+      if (t.dataset.input) this.onInput(t.dataset.input, t.value);
+    });
+  }
+
+  // ---------- panels ----------
+
+  /** Show a menu-style screen. The highlighted button survives a re-render of the same panel. */
+  showPanel(cls: string, html: string, onAct: (act: string) => void) {
+    const same = this.screen.classList.contains(cls);
+    const keep = same ? this.screen.querySelector<HTMLElement>('.sel')?.dataset.act : undefined;
+    const scroll = same ? this.screen.querySelector('.scroll')?.scrollTop ?? 0 : 0;
+    this.screen.className = `screen select-screen panel ${cls}`;
+    this.screen.innerHTML = html;
+    this.onAct = onAct;
+    const all = this.acts();
+    const first = all.find((b) => b.dataset.act === keep) ?? all.find((b) => b.classList.contains('card')) ?? all.find((b) => b.dataset.act !== 'back');
+    if (first) this.mark(first);
+    const sc = this.screen.querySelector('.scroll');
+    if (sc) sc.scrollTop = scroll;
+  }
+
+  private acts() { return [...this.screen.querySelectorAll<HTMLElement>('[data-act]')]; }
+
+  private mark(b: HTMLElement) {
+    this.screen.querySelectorAll('.sel').forEach((e) => e.classList.remove('sel'));
+    b.classList.add('sel');
+  }
+
+  /** Arrow keys move to the nearest button in that direction. */
+  nav(dir: string): boolean {
+    const all = this.acts();
+    const cur = this.screen.querySelector<HTMLElement>('[data-act].sel') ?? all[0];
+    if (!cur) return false;
+    let next: HTMLElement | undefined;
+    if (dir === 'TAB') next = all[(all.indexOf(cur) + 1) % all.length];
+    else {
+      const a = cur.getBoundingClientRect();
+      const horiz = dir === 'LEFT' || dir === 'RIGHT';
+      const sign = dir === 'RIGHT' || dir === 'DOWN' ? 1 : -1;
+      let best = Infinity;
+      for (const b of all) {
+        if (b === cur) continue;
+        const q = b.getBoundingClientRect();
+        const dx = q.x + q.width / 2 - (a.x + a.width / 2);
+        const dy = q.y + q.height / 2 - (a.y + a.height / 2);
+        const main = (horiz ? dx : dy) * sign;
+        const gap = horiz ? Math.max(0, q.top - a.bottom, a.top - q.bottom) : Math.max(0, q.left - a.right, a.left - q.right);
+        if (main < 4 || (horiz && gap > 0)) continue;
+        const cost = main + gap * 3 + Math.abs(horiz ? dy : dx) * 0.3;
+        if (cost < best) { best = cost; next = b; }
+      }
+    }
+    if (!next) return false;
+    this.mark(next);
+    next.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+
+  activate() {
+    const b = this.screen.querySelector<HTMLElement>('[data-act].sel');
+    if (b && this.onAct) this.onAct(b.dataset.act!);
+  }
+
+  setText(sel: string, text: string) {
+    const e = this.screen.querySelector(sel);
+    if (e) e.textContent = text;
+  }
+
+  toast(title: string, note: string) {
+    const e = h(`<div class="toast"><b>${title}</b><span>${note}</span></div>`);
+    this.toasts.appendChild(e);
+    setTimeout(() => e.remove(), 4200);
   }
 
   setMuted(m: boolean) {
@@ -126,16 +217,22 @@ export class HUD {
 
   showGame(v: boolean) {
     this.game.style.display = v ? '' : 'none';
+    this.pauseBtn.style.display = v ? '' : 'none';
   }
 
   setLevel(def: LevelDef) {
-    this.lvlNum.textContent = String(def.id).padStart(2, '0');
+    this.lvlNum.textContent = def.code;
     this.lvlName.textContent = def.name;
     this.tierBars.innerHTML = '<i></i>'.repeat(def.lives);
     this.tierBars.style.visibility = def.pressure > 0 ? '' : 'hidden';
     this.setLives(def.lives);
     this.progress.innerHTML = '<i></i>'.repeat(12);
-    this.setTimer(def.pressure > 0 ? 1 : null);
+    this.setTimer(def.pressure > 0 || def.seconds ? 1 : null);
+    this.setClock(null);
+    this.setGhost(null);
+    this.setLive('');
+    this.game.querySelector('.prog-lbl')!.textContent = def.mode === 'level' ? 'LEVEL' : 'WORDS';
+    this.game.querySelector<HTMLElement>('.lvl-prog')!.style.display = def.endless ? 'none' : '';
   }
 
   setLives(n: number) {
@@ -158,8 +255,32 @@ export class HUD {
     this.timer.classList.toggle('danger', frac < 0.3);
   }
 
+  /** Big countdown for challenges, or null to hide. */
+  setClock(text: string | null, danger = false) {
+    this.clockEl.style.display = text === null ? 'none' : '';
+    if (text !== null && this.clockEl.textContent !== text) this.clockEl.textContent = text;
+    this.clockEl.classList.toggle('danger', danger);
+  }
+
+  /** Ghost marker position (0..1) on the progress bar, or null to hide. */
+  setGhost(f: number | null) {
+    this.ghostEl.style.display = f === null ? 'none' : '';
+    if (f !== null) this.ghostEl.style.left = `${Math.min(1, f) * 100}%`;
+    else this.liveGhost.textContent = '';
+  }
+
+  /** Seconds ahead (positive) or behind (negative) of the ghost. */
+  setGhostDelta(sec: number) {
+    this.liveGhost.textContent = `${sec >= 0 ? 'AHEAD' : 'BEHIND'} ${Math.abs(sec).toFixed(1)}S`;
+    this.liveGhost.classList.toggle('behind', sec < 0);
+  }
+
+  setLive(text: string) {
+    if (this.liveMain.textContent !== text) this.liveMain.textContent = text;
+  }
+
   setProgress(done: number, total: number) {
-    const on = Math.round((done / total) * 12);
+    const on = Math.round((done / Math.max(1, total)) * 12);
     [...this.progress.children].forEach((s, i) => s.classList.toggle('on', i < on));
   }
 
@@ -251,17 +372,20 @@ export class HUD {
   // ---------- screens ----------
 
   hideScreen() {
+    this.onAct = null;
     this.screen.className = 'screen';
     this.screen.innerHTML = '';
   }
 
   showTitle(touch: boolean) {
+    this.onAct = null;
     this.screen.className = 'screen title-screen';
     this.screen.innerHTML = `
       <div class="title-top"><span class="tag">${TAGLINE}</span><span class="title-cta"><span class="blink">${touch ? 'TAP TO START' : 'PRESS ANY KEY TO START'}</span></span></div>`;
   }
 
   showSelect(progress: Progress, selected: number, onPick: (i: number, tab: boolean) => void) {
+    this.onAct = null;
     this.screen.className = 'screen select-screen';
     const chapter = LEVELS[selected].chapter;
     const totalStars = Object.values(progress.best).reduce((s, b) => s + b.stars, 0);
@@ -286,10 +410,11 @@ export class HUD {
       </button>`;
     }).join('');
     this.screen.innerHTML = `
-      <div class="sel-head"><span class="brand-sm">${GAME_NAME}</span><span class="sel-stars">${STAR}<span>${totalStars} / ${LEVELS.length * 3}</span></span><span>LEVELS</span></div>
+      <div class="sel-head"><button class="back" data-back>← MENU</button><span class="sel-stars">${STAR}<span>${totalStars} / ${LEVELS.length * 3}</span></span><span>LEVELS</span></div>
       <div class="tabs">${tabs}</div>
       <div class="cards">${cards}</div>
-      <div class="sel-foot"><span><b>ARROWS</b> CHOOSE</span><span><b>PG UP / PG DN</b> CHAPTER</span><span><b>ENTER</b> PLAY</span><span><b>ESC</b> TITLE</span></div>`;
+      <div class="sel-foot"><span><b>ARROWS</b> CHOOSE</span><span><b>PG UP / PG DN</b> CHAPTER</span><span><b>ENTER</b> PLAY</span><span><b>ESC</b> MENU</span></div>`;
+    this.screen.querySelector('[data-back]')!.addEventListener('click', () => this.onBack());
     this.screen.querySelectorAll<HTMLButtonElement>('.card, .tab').forEach((c) =>
       c.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
@@ -298,82 +423,34 @@ export class HUD {
     );
   }
 
-  showFailed(f: FailData, onRetry: () => void, onLevels: () => void) {
-    this.screen.className = 'screen results-screen failed';
+  showResults(v: ResultView, onAct: (act: string) => void, failed = false) {
+    this.screen.className = 'screen results-screen' + (failed ? ' failed' : '');
+    const stars = v.stars === null ? '' : `<div class="res-stars">${[0, 1, 2].map((s) => `<b class="${v.stars! > s ? 'on' : ''}" style="animation-delay:${0.35 + s * 0.18}s">${STAR}</b>`).join('')}</div>`;
+    const cols = v.big.map((b, i) => `
+        <div class="res-col">
+          <div class="res-title">${i === 0 ? v.title : '&nbsp;'}</div>
+          <div class="res-big">${b.value}${b.unit ? `<small>${b.unit}</small>` : ''}</div>
+          <div class="res-lbl">${b.label}</div>
+        </div>`).join('');
     this.screen.innerHTML = `
-      <div class="res-head"><span><b>${String(f.level.id).padStart(2, '0')}</b> ${f.level.name}</span></div>
-      <div class="res-body">
-        <div class="res-col">
-          <div class="res-title">BURIED</div>
-          <div class="res-big">${f.reached}<small>/${f.total}</small></div>
-          <div class="res-lbl">WORDS BROKEN</div>
-        </div>
-        <div class="res-col">
-          <div class="res-title">&nbsp;</div>
-          <div class="res-big">${f.acc}<small>%</small></div>
-          <div class="res-lbl">ACCURACY</div>
-        </div>
+      <div class="res-head"><span><b>${v.code}</b> ${v.name}</span></div>
+      <div class="res-body">${cols}
         <div class="res-col right">
-          <div class="res-tip">THE WORDS SANK BEFORE YOU BROKE THEM. TYPE THE START OF EACH WORD FASTER.</div>
-          <div class="res-score">SCORE ${pad(f.score)}</div>
-          <div class="res-keys">
-            <button data-a="retry"><b>ENTER</b><span>TRY AGAIN</span></button>
-            <button data-a="levels"><b>BACKSPACE</b><span>LEVELS</span></button>
-          </div>
+          ${stars}
+          <div class="res-tip">${v.tip}</div>
+          ${v.lines.map((l) => `<div class="res-score">${l}</div>`).join('')}
+          <div class="res-keys">${v.keys.map((k) => `<button data-act="${k.act}"><b>${k.key}</b><span>${k.label}</span></button>`).join('')}</div>
         </div>
       </div>`;
-    this.screen.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
-      b.addEventListener('pointerdown', (e) => {
-        e.stopPropagation();
-        if (b.dataset.a === 'levels') onLevels();
-        else onRetry();
-      }),
-    );
+    this.onAct = onAct;
   }
 
-  showResults(r: ResultData, onNext: () => void, onLevels: () => void, onRetry: () => void) {
-    this.screen.className = 'screen results-screen';
-    const stars = [0, 1, 2].map((s) => `<b class="${r.stars > s ? 'on' : ''}" style="animation-delay:${0.35 + s * 0.18}s">${STAR}</b>`).join('');
-    this.screen.innerHTML = `
-      <div class="res-head"><span><b>${String(r.level.id).padStart(2, '0')}</b> ${r.level.name}</span></div>
-      <div class="res-body">
-        <div class="res-col">
-          <div class="res-title">CLEARED</div>
-          <div class="res-big">${r.wpm}</div>
-          <div class="res-lbl">WORDS PER MINUTE</div>
-        </div>
-        <div class="res-col">
-          <div class="res-title">&nbsp;</div>
-          <div class="res-big">${r.acc}<small>%</small></div>
-          <div class="res-lbl">ACCURACY</div>
-        </div>
-        <div class="res-col right">
-          <div class="res-stars">${stars}</div>
-          <div class="res-tip">${r.tip}</div>
-          <div class="res-score">SCORE ${pad(r.score)}${r.best ? ' <em>NEW BEST</em>' : ` · BEST ${pad(r.bestScore)}`}</div>
-          <div class="res-score">MAX COMBO x${r.maxCombo}</div>
-          <div class="res-score">TARGETS ★★ ${r.level.star2} WPM · ★★★ ${r.level.star3} WPM</div>
-          <div class="res-keys">
-            ${r.hasNext ? '<button data-a="next"><b>ENTER</b><span>NEXT LEVEL</span></button>' : '<button data-a="retry"><b>ENTER</b><span>PLAY AGAIN</span></button>'}
-            <button data-a="retry2"><b>SPACE</b><span>RETRY</span></button>
-            <button data-a="levels"><b>BACKSPACE</b><span>LEVELS</span></button>
-          </div>
-        </div>
-      </div>`;
-    this.screen.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
-      b.addEventListener('pointerdown', (e) => {
-        e.stopPropagation();
-        const a = b.dataset.a;
-        if (a === 'next') onNext();
-        else if (a === 'levels') onLevels();
-        else onRetry();
-      }),
-    );
-  }
-
-  showPause() {
+  showPause(endless: boolean, onAct: (act: string) => void) {
     this.screen.className = 'screen pause-screen';
-    this.screen.innerHTML = `<div class="pause-box"><div class="res-title">PAUSED</div>
-      <div class="sel-foot"><span><b>ESC</b> RESUME</span><span><b>BACKSPACE</b> LEVELS</span></div></div>`;
+    this.screen.innerHTML = `<div class="pause-box"><div class="res-title">PAUSED</div><div class="res-keys">
+      <button data-act="resume"><b>ESC</b><span>RESUME</span></button>
+      ${endless ? '<button data-act="end"><b>ENTER</b><span>END RUN AND SEE RESULTS</span></button>' : '<button data-act="restart"><b>ENTER</b><span>RESTART</span></button>'}
+      <button data-act="quit"><b>BACKSPACE</b><span>QUIT TO MENU</span></button></div></div>`;
+    this.onAct = onAct;
   }
 }

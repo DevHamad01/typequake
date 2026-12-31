@@ -29,6 +29,7 @@ export class Stage {
   /** multiplier for shake/punch (reduced-motion users get less) */
   motionScale = 1;
   private darkTarget = 0;
+  private low = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -93,7 +94,20 @@ export class Stage {
       const hFov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseV) / 2) * (16 / 9));
       this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hFov / 2) / aspect));
     } else this.camera.fov = baseV;
+    // upright phones: slide the scene down, clear of the HUD and closer to the thumbs
+    if (aspect < 1) this.camera.setViewOffset(w, h, 0, -h * 0.13, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Low quality: no shadows, no bloom, 1x pixels. For weak GPUs. */
+  setQuality(low: boolean) {
+    if (low === this.low) return;
+    this.low = low;
+    this.key.castShadow = !low;
+    const pr = low ? 1 : Math.min(window.devicePixelRatio, 2);
+    this.renderer.setPixelRatio(pr);
+    this.composer.setPixelRatio(pr);
   }
 
   setDarkness(t: number, instant = false) {
@@ -145,7 +159,8 @@ export class Stage {
   }
 
   render() {
-    this.composer.render();
+    if (this.low) this.renderer.render(this.scene, this.camera);
+    else this.composer.render();
   }
 
   /** Project a world point to stage-relative CSS percent coords. */

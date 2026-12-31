@@ -15,6 +15,7 @@ interface KeyState {
 
 const U = 1.0; // key pitch
 const ROWS: { keys: [string, string, number][]; z: number }[] = [
+  { z: -1, keys: '1234567890'.split('').map((c) => [c, c, 1] as [string, string, number]) }, // hidden unless a run needs digits
   { z: 0, keys: 'QWERTYUIOP'.split('').map((c) => [c, c, 1] as [string, string, number]) },
   { z: 1, keys: 'ASDFGHJKL'.split('').map((c) => [c, c, 1] as [string, string, number]) },
   {
@@ -50,6 +51,7 @@ export class Keyboard3D {
   private white = new THREE.Color(0xf4f6fa);
   private hintId: string | null = null;
   private hintT = 0;
+  private numBase!: THREE.Mesh;
 
   constructor(scene: THREE.Scene) {
     this.root.position.set(0, 0, 3.55);
@@ -63,6 +65,11 @@ export class Keyboard3D {
     base.castShadow = true;
     base.receiveShadow = true;
     this.root.add(base);
+    this.numBase = new THREE.Mesh(new RoundedBoxGeometry(13.4, 0.5, 1.4, 4, 0.22), baseMat);
+    this.numBase.position.set(0, 0.2, -0.9);
+    this.numBase.castShadow = true;
+    this.numBase.receiveShadow = true;
+    this.root.add(this.numBase);
 
     const keyGeoCache = new Map<number, THREE.BufferGeometry>();
     const keyGeo = (w: number) => {
@@ -91,6 +98,13 @@ export class Keyboard3D {
     const st = this.addKey('SPACE', '', 0, 3 * U + 0.05, spaceGeo, new THREE.PlaneGeometry(5.6, 0.7));
     st.legendMat.map = this.spaceTex;
     this.setSpaceLabel('');
+    this.showDigits(false);
+  }
+
+  /** Show or hide the number row. */
+  showDigits(on: boolean) {
+    this.numBase.visible = on;
+    for (const d of '1234567890') this.keys.get(d)!.group.visible = on;
   }
 
   private addKey(id: string, label: string, x: number, z: number, geo: THREE.BufferGeometry, legendGeo: THREE.PlaneGeometry): KeyState {
@@ -150,7 +164,7 @@ export class Keyboard3D {
   }
 
   pick(ray: THREE.Raycaster): string | null {
-    const hit = ray.intersectObjects(this.pickables, false)[0];
+    const hit = ray.intersectObjects(this.pickables.filter((p) => p.parent!.visible), false)[0];
     return hit ? (hit.object.userData.keyId as string) : null;
   }
 
